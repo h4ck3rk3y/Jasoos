@@ -1,6 +1,13 @@
-#usr/bin/bash
+#!/usr/bin/env bash
+set -euo pipefail
 
-killall -9 'twistd'
-killall -9 'python'
-rq empty
-rq suspend
+echo "Stopping Gunicorn..."
+pkill -f "gunicorn app:app" || true
+
+echo "Stopping RQ workers..."
+pkill -f "rq worker" || true
+
+echo "Emptying RQ queues..."
+rq empty --all || true
+
+echo "Done."

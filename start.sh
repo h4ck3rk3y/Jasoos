@@ -1,12 +1,17 @@
-#usr/bin/bash
-rq resume
-rq worker 1 &
-rq worker 2 &
-rq worker 3 &
-rq worker 4 &
-rq worker 5 &
-rq worker 6 &
-rq worker 7 &
-rq worker 8 &
+#!/usr/bin/env bash
+set -euo pipefail
 
-twistd web --wsgi app.app -p 80
+NUM_WORKERS=${NUM_WORKERS:-8}
+PORT=${PORT:-8000}
+
+echo "Starting $NUM_WORKERS RQ workers..."
+for i in $(seq 1 "$NUM_WORKERS"); do
+  rq worker "$i" &
+done
+
+echo "Starting Gunicorn on port $PORT..."
+exec gunicorn app:app \
+  --bind "0.0.0.0:$PORT" \
+  --workers 4 \
+  --timeout 120 \
+  --access-logfile -
