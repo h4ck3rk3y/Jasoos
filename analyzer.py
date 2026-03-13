@@ -1,136 +1,154 @@
+import ast
+import math
+import os
+import random
+import shutil
+import string
+from urllib.parse import urlparse
+
 from dulwich.repo import Repo
 from dulwich.object_store import tree_lookup_path
-from git import Repo as rp
+from git import Repo as GitRepo
+from git.exc import GitCommandError
 
-import random
-import string
-
-from urlparse import urlparse
-
-import math
-
-import ast
 from visitor import RecursiveVisitor
 
-import os
-import shutil
 
-# @ToDO
-# Add something to lower the false positive tests. an option maybe.
-# Add parts of code affected for front end?
-
-# Static Analyzer Class
 class StaticAnalyzer:
-    def __init__(self, url, previous, job):
+    """Clones a GitHub repository and runs static security analysis on all Python files."""
+
+    def __init__(self, url: str, previous: bool, job) -> None:
         self.url = url
-
-        if not self.validate_url():
-            raise Exception('Invalid URL')
-
-        try:
-            os.mkdir('repos')
-        except:
-            pass
-
-
-        try:
-            rp.clone_from(self.url, self.path)
-        except:
-            self.job.meta['error'] = 'Couldnt clone repository'
-            self.job.save()
-
-        self.complete_report = {}
         self.job = job
         self.previous = previous
+        self.complete_report: dict = {}
 
-    # A function that performs basic validation of the URL
-    def validate_url(self):
+        if not self.validate_url():
+            raise ValueError("Invalid URL: must be a github.com HTTP/HTTPS/git URL")
+
+        os.makedirs("repos", exist_ok=True)
+
+        try:
+            GitRepo.clone_from(self.url, self.path)
+        except GitCommandError as exc:
+            self.job.meta["error"] = f"Could not clone repository: {exc}"
+            self.job.save_meta()
+            raise
+
+    def validate_url(self) -> bool:
+        """Validate the URL and set self.path. Returns True if valid."""
         parsed_url = urlparse(self.url)
-        temp_path = ''.join(random.SystemRandom().choice(string.ascii_uppercase + string.digits) for _ in range(35))
-        self.path = 'repos/%s' %(temp_path)
+        random_suffix = "".join(
+            random.SystemRandom().choice(string.ascii_uppercase + string.digits)
+            for _ in range(35)
+        )
+        self.path = f"repos/{random_suffix}"
 
-        if not parsed_url.netloc == 'github.com':
-            return False, "Host not GitHub"
+        if parsed_url.netloc != "github.com":
+            return False
 
         if parsed_url.scheme in ("https", "http"):
-            self.url = self.url.replace('https', 'git').replace('http', 'git')
+            self.url = self.url.replace("https://", "git://", 1).replace("http://", "git://", 1)
             return True
 
-        if parsed_url.scheme == 'git':
+        if parsed_url.scheme == "git":
             return True
 
-    # A function that runs tests on the given file
-    def run_tests(self, source, filename, only_password = False, commit = 'HEAD'):
-        try:
-            tree = ast.parse(source)
-        except:
-            self.complete_report[filename] = {'error': 'couldnt parse the source',
-            'commit': commit}
-            return
-        recursive_visitor = RecursiveVisitor()
-        recursive_visitor.clear()
-        recursive_visitor.set_filename(filename)
-        recursive_visitor.set_only_password(only_password)
-        recursive_visitor.visit(tree)
-        if len(recursive_visitor.report) > 0:
-            self.complete_report[filename] = self.complete_report.get(filename, {})
-            self.complete_report[filename]['commits'] = self.complete_report[filename].get('commits', {})
-            self.complete_report[filename]['commits'][commit]= recursive_visitor.report
+        return False
 
-    # Fetches previous version of a given file
-    def get_file(self, r, tree, path):
-        (mode,sha) = tree_lookup_path(r.get_object,tree,path)
-        return r[sha].data
-
-    # reads through the repository for files
-    # and calls run_tests on them
-    def analyze(self):
-
-
-        # ToDo add support for older file versions
-        for root, dirs, files in os.walk(self.path):
-            for f in files:
-
-                # maybe support other files in the future
-                if not f.endswith('.py'):
-                    continue
-
-                cleaned_path = os.path.join(root, f).replace(self.path, '')
-                self.job.meta['current_file'] = cleaned_path
-                self.job.save()
-
-                with open(os.path.join(root, f), 'r') as source_file:
-                    self.run_tests(source_file.read(), cleaned_path)
-
-        if self.previous:
+    def run_tests(
+        self,
+        source: str | bytes,
+        filename: str,
+        only_password: bool = False,
+        commit: str = "HEAD",
+    ) -> None:
+        """Parse *source* and run all security checks via RecursiveVisitor."""
+        if isinstance(source, bytes):
             try:
-                r = Repo(self.path)
-            except:
+                source = source.decode("utf-8", errors="replace")
+            except Exception:
+                self.complete_report[filename] = {
+                    "error": "could not decode source",
+                    "commit": commit,
+                }
                 return
 
-            for root, dirs, files in os.walk(self.path):
-                for f in files:
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            self.complete_report[filename] = {
+                "error": "could not parse the source",
+                "commit": commit,
+            }
+            return
 
-                    if not f.endswith('.py'):
+        visitor = RecursiveVisitor()
+        visitor.set_filename(filename)
+        visitor.set_only_password(only_password)
+        visitor.visit(tree)
+
+        if visitor.report:
+            file_entry = self.complete_report.setdefault(filename, {})
+            commits = file_entry.setdefault("commits", {})
+            commits[commit] = visitor.report
+
+    def _get_blob(self, repo: Repo, tree, path: bytes) -> bytes:
+        """Fetch a blob's raw bytes from a dulwich repo tree."""
+        (_mode, sha) = tree_lookup_path(repo.get_object, tree, path)
+        return repo[sha].data
+
+    def analyze(self) -> None:
+        """Walk the cloned repo and run security checks on every Python file."""
+        # --- current HEAD ---
+        for root, _dirs, files in os.walk(self.path):
+            for fname in files:
+                if not fname.endswith(".py"):
+                    continue
+
+                full_path = os.path.join(root, fname)
+                cleaned_path = full_path.replace(self.path, "")
+                self.job.meta["current_file"] = cleaned_path
+                self.job.save_meta()
+
+                with open(full_path, "r", encoding="utf-8", errors="replace") as fh:
+                    self.run_tests(fh.read(), cleaned_path)
+
+        # --- previous commits (password / credential scan only) ---
+        if self.previous:
+            try:
+                dulwich_repo = Repo(self.path)
+            except Exception:
+                shutil.rmtree(self.path, ignore_errors=True)
+                return
+
+            for root, _dirs, files in os.walk(self.path):
+                for fname in files:
+                    if not fname.endswith(".py"):
                         continue
 
-                    cleaned_path = os.path.join(root, f).replace(self.path, '')
-                    self.job.meta['current_file'] = cleaned_path
-                    self.job.save()
+                    full_path = os.path.join(root, fname)
+                    cleaned_path = full_path.replace(self.path, "")
+                    relative_path = cleaned_path.lstrip("/").encode()
 
-                    walker = r.get_walker(paths=[cleaned_path[1:]])
-                    commits = iter(walker)
+                    self.job.meta["current_file"] = cleaned_path
+                    self.job.save_meta()
 
+                    walker = dulwich_repo.get_walker(paths=[relative_path])
                     first = True
-                    for commit in commits:
+                    for walk_entry in walker:
                         if first:
                             first = False
                             continue
                         try:
-                            source = self.get_file(r, r[commit.commit.id].tree, cleaned_path[1:])
-                            self.run_tests(source, cleaned_path, True, commit.commit.id)
+                            blob = self._get_blob(
+                                dulwich_repo,
+                                dulwich_repo[walk_entry.commit.id].tree,
+                                relative_path,
+                            )
+                            self.run_tests(blob, cleaned_path, only_password=True, commit=walk_entry.commit.id.decode())
                         except KeyError:
-                            # known dulwich error
-                            # @FixThis
+                            # Known dulwich edge case — tree entry missing
                             pass
-        shutil.rmtree(self.path)
+
+        shutil.rmtree(self.path, ignore_errors=True)

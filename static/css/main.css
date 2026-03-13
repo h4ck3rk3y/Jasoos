@@ -1,64 +1,21 @@
-html, body{height:100%; margin:0;padding:0}
+/* Jasoos — application styles */
 
-.container-fluid{
-  height:100%;
-  display:table;
-  width: 100%;
+html, body {
+  min-height: 100%;
+  margin: 0;
   padding: 0;
 }
-.row-fluid {height: 100%; display:table-cell; vertical-align: middle;}
 
-.centering {
-  float:none;
-  margin:0 auto;
-}
-.masthead {
-	padding: 30px 0 30px;
-	margin-bottom: 0;
+body {
+  background-color: #f8f9fa;
 }
 
-.masthead h1 {
-	font-size: 75px;
-	line-height: 1;
-	letter-spacing: -2px;
-	font-weight: bold;
+/* Ensure the result table columns are readable */
+.table code {
+  white-space: nowrap;
 }
 
-.header-section {
-	padding: 50px 0;
-	background: #222;
-	position: absolute;
-	top: 40px;
-	left: 0px;
-	width: 100%;
-	padding-left: 0;
-	margin-left: 0;
-	color: #FFF;
-}
-
-.header-row {
-	width: 960px;
-	margin: auto;
-}
-
-.header-push {
-	height: 250px;
-}
-
-.main {
-	padding-top: 20px;
-	min-height: 370px;
-}
-
-.footer-left {
-	float: left;
-}
-
-.footer-right {
-	float: right;
-}
-
-.flashes {
-	list-style-type: none;
-	margin-left: 0;
+/* Give the app container a minimum height so short pages still fill the viewport */
+#app {
+  min-height: calc(100vh - 80px);
 }

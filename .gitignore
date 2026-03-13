@@ -1,3 +1,35 @@
+# Python
 *.pyc
+__pycache__/
+*.pyo
+*.pyd
+*.egg-info/
+dist/
+build/
+.eggs/
+.venv/
+venv/
+env/
+
+# Logs & runtime artifacts
 *.log
 *.pid
+twistd.log
+
+# Cloned repos (runtime data)
+repos/
+
+# pytest / coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# ruff
+.ruff_cache/
+
+# macOS
+.DS_Store
+
+# Editor
+.vscode/
+.idea/
